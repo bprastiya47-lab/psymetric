@@ -1,20 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  ArrowRight,
-  Database,
-  Lock,
-  BookOpen,
-  Sliders,
-  Upload,
-  BarChart3,
-  CheckSquare,
-  TrendingUp,
-  FileText,
-  ExternalLink,
-  Check,
-} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowRight, ArrowUpRight, RotateCcw } from 'lucide-react';
 import { PsyMetricLogo } from '../components/PsyMetricLogo';
-import { HeroBrain3D } from '../components/HeroBrain3D';
+import {
+  buildDataset,
+  computePsychometrics,
+  formatApaStat,
+} from '../utils/statistics';
+import type { DataRow } from '../utils/statistics';
 
 interface LandingPageProps {
   onOpenWorkspace: () => void;
@@ -22,118 +14,127 @@ interface LandingPageProps {
 }
 
 /**
- * Lightweight IntersectionObserver hook for subtle, 60 FPS editorial scroll-reveal.
+ * Deterministic 30-respondent latent vector + item noise so dragging the
+ * specimen sliders produces mathematically genuine Cronbach's Alpha & r updates.
  */
-function useRevealOnScroll<T extends HTMLElement>() {
-  const ref = useRef<T | null>(null);
-  const [visible, setVisible] = useState(false);
+const SPECIMEN_LATENT = [
+  1.4, -0.8, 0.5, 1.1, -1.3, 0.2, 0.9, -0.4, 1.6, -1.1,
+  0.3, -0.6, 0.8, -1.5, 1.2, -0.2, 0.7, -0.9, 1.3, -0.5,
+  0.1, 1.0, -1.2, 0.4, -0.7, 1.5, -0.3, 0.6, -1.0, 0.9,
+];
 
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
+const SPECIMEN_NOISE: [number, number, number, number][] = [
+  [0.2, -0.4, 0.3, -0.9],
+  [-0.3, 0.5, -0.2, 1.1],
+  [0.4, -0.2, 0.5, -0.7],
+  [-0.1, 0.3, -0.4, 0.8],
+  [0.3, -0.5, 0.2, 1.2],
+  [-0.4, 0.2, -0.3, -1.0],
+  [0.1, -0.3, 0.4, 0.9],
+  [-0.2, 0.4, -0.1, -1.1],
+  [0.5, -0.1, 0.2, 0.7],
+  [-0.3, 0.2, -0.5, -0.8],
+  [0.2, -0.4, 0.3, 1.0],
+  [-0.1, 0.5, -0.2, -0.9],
+  [0.4, -0.3, 0.1, 1.1],
+  [-0.5, 0.1, -0.4, -0.6],
+  [0.2, -0.2, 0.5, 0.8],
+  [-0.3, 0.4, -0.2, -1.2],
+  [0.1, -0.5, 0.3, 0.9],
+  [-0.2, 0.3, -0.1, -0.7],
+  [0.4, -0.1, 0.4, 1.0],
+  [-0.4, 0.2, -0.3, -0.8],
+  [0.3, -0.4, 0.2, 1.2],
+  [-0.1, 0.5, -0.4, -1.0],
+  [0.2, -0.2, 0.1, 0.6],
+  [-0.3, 0.1, -0.5, -0.9],
+  [0.5, -0.3, 0.3, 1.1],
+  [-0.2, 0.4, -0.2, -0.7],
+  [0.1, -0.1, 0.4, 0.8],
+  [-0.4, 0.3, -0.1, -1.1],
+  [0.3, -0.5, 0.2, 0.9],
+  [-0.1, 0.2, -0.3, -0.8],
+];
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.14 }
-    );
-
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  return { ref, visible };
-}
-
-const GUIDE_STEPS = [
+const METHODOLOGY_INDEX = [
   {
-    number: '01',
-    title: 'Siapkan & Masukkan Data',
-    subtitle: 'CSV, XLSX, Tempel Excel/Sheets, atau Data Simulasi',
-    description:
-      'Unggah berkas mentah hasil kuesioner dalam format .csv atau .xlsx, tempelkan tabel langsung dari Microsoft Excel atau Google Sheets, atau muat dataset sampel psikologi (N = 60) untuk eksplorasi instan.',
-    highlights: [
-      'Deteksi otomatis kolom numerik (NUM) dan identitas responden (TXT)',
-      'Mendukung format desimal koma maupun titik',
-      'Seluruh baris diproses langsung di memori lokal browser',
-    ],
-    previewLabel: 'INGESTI DATASET · N = 60',
-    previewRows: [
-      { id: 'R01', v1: '31.0', v2: '6.4', v3: 'Q1–Q5' },
-      { id: 'R02', v1: '26.0', v2: '7.2', v3: 'Q1–Q5' },
-      { id: 'R19', v1: '49.0*', v2: '3.6', v3: 'Outlier IQR' },
-    ],
+    index: '01',
+    title: 'Statistik Deskriptif & Deteksi Outlier IQR',
+    formula: 'Fence = [Q1 − 1.5·IQR, Q3 + 1.5·IQR]',
+    scope: 'Tendensi sentral, dispersi, skewness G₁, kurtosis G₂, dan histogram frekuensi interaktif.',
+    detail:
+      'Menghitung N valid, Mean, Median, Simpangan Baku sampel, varians, kuartil, serta memetakan pencilan ekstrem berdasarkan pagar Tukey secara otomatis.',
   },
   {
-    number: '02',
-    title: 'Pilih Modul Uji',
-    subtitle: 'Deskriptif, Psikometri Likert, atau Korelasi & Regresi',
-    description:
-      'Beralih antar modul laboratorium secara instan tanpa memuat ulang data. Periksa skewness & outlier IQR, uji daya beda aitem (Corrected Item-Total) beserta Cronbach’s Alpha, atau hitung korelasi Pearson/Spearman dan regresi linear.',
-    highlights: [
-      'Nilai p-value dua arah & r tabel dihitung via fungsi distribusi-t eksak',
-      'Simulasi otomatis Cronbach’s Alpha if Item Deleted',
-      'Visualisasi Histogram & Scatter Plot OLS interaktif',
-    ],
-    previewLabel: 'EVALUASI PSIKOMETRI · α = .842',
-    previewRows: [
-      { id: 'Q1', v1: 'r = .741', v2: 'p < .001', v3: 'Valid' },
-      { id: 'Q2', v1: 'r = .688', v2: 'p < .001', v3: 'Valid' },
-      { id: 'Q5', v1: 'r = -.094', v2: 'p = .475', v3: 'Gugur' },
-    ],
+    index: '02',
+    title: 'Uji Validitas Aitem & Reliabilitas Cronbach’s Alpha',
+    formula: 'α = [k / (k − 1)] · (1 − Σsᵢ² / sₜ²)',
+    scope: 'Corrected Item-Total Correlation (r), ambang r tabel (p < .05), dan simulasi Alpha if Item Deleted.',
+    detail:
+      'Mengevaluasi daya beda setiap butir skala Likert dengan pemisahan otomatis status Valid atau Gugur terhadap nilai kritis distribusi-t dua arah.',
   },
   {
-    number: '03',
-    title: 'Salin Laporan & Grafik',
-    subtitle: 'Standar Publikasi APA 7th Edition Siap Tempel',
-    description:
-      'Dapatkan draf narasi hasil penelitian lengkap dengan penulisan M, SD, r(df), p-value tanpa angka nol di depan, serta tabel berstandar APA 7th Edition (tanpa garis vertikal) yang dapat langsung ditempel ke Microsoft Word.',
-    highlights: [
-      'Tombol Salin Teks untuk narasi hasil riset siap edit',
-      'Tombol Salin Tabel Format APA (HTML bersih + tab-separated)',
-      'Format siap pakai untuk skripsi, tesis, dan manuskrip jurnal',
-    ],
-    previewLabel: 'EKSPOR STANDAR APA 7TH EDITION',
-    previewRows: [
-      { id: 'Tabel 1', v1: 'M = 28.95', v2: 'SD = 5.84', v3: 'Deskriptif' },
-      { id: 'Tabel 2', v1: 'α = .84', v2: '4/5 Valid', v3: 'Reliabilitas' },
-      { id: 'Regresi', v1: 'r(58) = -.69', v2: 'p < .001', v3: 'R² = .48' },
-    ],
+    index: '03',
+    title: 'Korelasi Bivariat & Regresi Linear Sederhana',
+    formula: 'Ŷ = a + bX · r(df), ρ, R²',
+    scope: 'Pearson product-moment, Spearman rank-order (tie-adjusted), uji-t dua arah, dan diagram pencar OLS.',
+    detail:
+      'Mengukur arah hubungan, besaran efek, koefisien determinasi R², Adjusted R², F-statistik, serta memvisualisasikan garis tren regresi secara presisi.',
+  },
+  {
+    index: '04',
+    title: 'Generator Laporan Akademik APA 7th Edition',
+    formula: 'M, SD, r(df), p < .001',
+    scope: 'Sintesis narasi interpretasi ilmiah dan tabel publikasi tanpa garis vertikal siap tempel ke Word.',
+    detail:
+      'Menyusun kalimat hasil penelitian berstandar APA 7th Edition (tanpa angka nol di depan desimal r dan p) lengkap dengan tombol Salin Teks dan Salin Tabel Format APA.',
   },
 ];
 
-const MODULES = [
+const USAGE_STAGES = [
   {
-    code: 'MODUL 01',
-    title: 'Statistik Deskriptif & Outlier IQR',
-    icon: BarChart3,
-    summary:
-      'Menghitung N, Mean, Median, SD, Min, Max, Skewness (G₁), Kurtosis (G₂), deteksi pencilan pagar Tukey 1.5×IQR, serta Histogram frekuensi interaktif.',
+    step: '01',
+    title: 'Impor CSV / XLSX atau Paste Tabel',
+    description:
+      'Unggah berkas mentah hasil kuesioner dalam format .csv atau .xlsx, tempel langsung blok sel dari Microsoft Excel maupun Google Sheets, atau muat dataset sampel psikologi berisi 60 responden.',
+    specimenTitle: 'SPESIMEN INPUT · DETEKSI TIPE KOLOM OTOMATIS',
+    headers: ['Responden_ID', 'Skor_Stres', 'Durasi_Tidur', 'Q1', 'Q2', 'Q5'],
+    rows: [
+      ['R01', '31', '6.4', '4', '4', '3'],
+      ['R02', '26', '7.2', '3', '3', '4'],
+      ['R19', '49', '3.6', '5', '5', '2'],
+      ['R47', '11', '8.1', '1', '2', '4'],
+    ],
+    footnote: 'Catatan. Seluruh baris diproses langsung di memori lokal browser tanpa pengiriman data ke server.',
   },
   {
-    code: 'MODUL 02',
-    title: 'Validitas & Reliabilitas Psikometri',
-    icon: CheckSquare,
-    summary:
-      'Evaluasi skala Likert melalui Corrected Item-Total Correlation (status Valid/Gugur berdasarkan r tabel p < .05), Cronbach’s Alpha, dan Alpha if Item Deleted.',
+    step: '02',
+    title: 'Jalankan Pengujian',
+    description:
+      'Pilih variabel numerik atau gugus aitem skala Likert pada Ruang Kerja. Mesin statistik menghitung deskriptif, outlier IQR, validitas aitem, Cronbach’s Alpha, serta korelasi-regresi secara seketika.',
+    specimenTitle: 'SPESIMEN KOMPUTASI · UJI VALIDITAS & RELIABILITAS',
+    headers: ['Aitem', 'M', 'SD', 'r item-total', 'p', 'Keputusan'],
+    rows: [
+      ['Q1', '3.15', '1.04', '.741', '< .001', 'Valid'],
+      ['Q2', '3.02', '0.98', '.688', '< .001', 'Valid'],
+      ['Q3', '3.20', '0.95', '.712', '< .001', 'Valid'],
+      ['Q5', '2.98', '1.14', '-.094', '.475', 'Gugur'],
+    ],
+    footnote: 'Catatan. Ambang batas validitas r tabel = .254 pada df = 58, taraf signifikansi dua arah p < .05.',
   },
   {
-    code: 'MODUL 03',
-    title: 'Korelasi Bivariat & Regresi Linear',
-    icon: TrendingUp,
-    summary:
-      'Komputasi Pearson r, Spearman ρ (tie-adjusted), t-hitung, p-value dua arah presisi, R², persamaan regresi Y = a + bX, dan Scatter Plot dengan garis tren.',
-  },
-  {
-    code: 'MODUL 04',
-    title: 'Laporan Akademik APA 7th Edition',
-    icon: FileText,
-    summary:
-      'Otomatis menyusun narasi interpretasi ilmiah dan tabel publikasi tanpa garis vertikal lengkap dengan tombol Salin Teks & Salin Tabel Format APA.',
+    step: '03',
+    title: 'Salin Narasi & Tabel APA 7th',
+    description:
+      'Buka tab Laporan APA 7th Edition untuk menyalin draf paragraf hasil penelitian maupun tabel publikasi tanpa garis vertikal langsung ke Microsoft Word, Google Docs, atau manuskrip jurnal.',
+    specimenTitle: 'SPESIMEN KELUARAN · NARASI STANDAR APA 7TH EDITION',
+    headers: ['Bagian', 'Ringkasan Statistik', 'Format Ekspor'],
+    rows: [
+      ['Deskriptif', 'M = 28.95, SD = 5.84, Mdn = 29.00', 'Teks & Tabel 1'],
+      ['Psikometri', 'Cronbach’s α = .84 (4/5 aitem valid)', 'Teks & Tabel 2'],
+      ['Korelasi', 'r(58) = -.69, p < .001, R² = .48', 'Narasi Regresi'],
+    ],
+    footnote: 'Catatan. Tabel HTML yang disalin mematuhi aturan garis horizontal APA 7th Edition tanpa batas vertikal.',
   },
 ];
 
@@ -141,480 +142,440 @@ export function LandingPage({
   onOpenWorkspace,
   onTrySampleData,
 }: LandingPageProps) {
-  const [activeStep, setActiveStep] = useState<number>(0);
+  // Interactive Live Psychometric Specimen state (alignment weight per item: 0 to 100)
+  const [weights, setWeights] = useState<[number, number, number, number]>([86, 80, 74, 18]);
+  const [hoveredIndex, setHoveredIndex] = useState<string | null>('01');
+  const [activeStage, setActiveStage] = useState<number>(0);
 
-  const whyReveal = useRevealOnScroll<HTMLElement>();
-  const guideReveal = useRevealOnScroll<HTMLElement>();
-  const modulesReveal = useRevealOnScroll<HTMLElement>();
+  const specimenResult = useMemo(() => {
+    const columns = ['Q1', 'Q2', 'Q3', 'Q4'];
+    const rows: DataRow[] = SPECIMEN_LATENT.map((latent, rIdx) => {
+      const row: DataRow = {};
+      columns.forEach((col, cIdx) => {
+        const w = weights[cIdx] / 100;
+        const noiseWeight = 1.15 - w * 0.85;
+        const raw = 3.0 + latent * (w * 1.15) + SPECIMEN_NOISE[rIdx][cIdx] * noiseWeight;
+        row[col] = Math.max(1, Math.min(5, Math.round(raw)));
+      });
+      return row;
+    });
+    const ds = buildDataset('Spesimen_Skala_Likert', columns, rows);
+    return computePsychometrics(ds, columns);
+  }, [weights]);
 
-  const currentStep = GUIDE_STEPS[activeStep];
+  const handleSliderChange = (idx: number, val: number) => {
+    setWeights((prev) => {
+      const next: [number, number, number, number] = [...prev];
+      next[idx] = val;
+      return next;
+    });
+  };
+
+  const resetSpecimen = () => {
+    setWeights([86, 80, 74, 18]);
+  };
+
+  const currentStage = USAGE_STAGES[activeStage];
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-[#0F172A] flex flex-col">
-      {/* Sticky Dark Editorial Navbar */}
-      <header className="sticky top-0 z-30 bg-[#0A0B0D] border-b border-[#1E293B]">
+    <div className="min-h-screen bg-[#F4F4F2] text-[#111214] flex flex-col">
+      {/* Minimal Architectural Header (Logo Left, Engine Status Right — Zero Nav Links) */}
+      <header className="border-b border-[#D4D4D8] bg-[#F4F4F2]">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
-          <a
-            href="#/"
-            className="focus:outline-none"
-            aria-label="PsyMetric Beranda"
-          >
-            <PsyMetricLogo variant="dark" size={32} />
+          <a href="#/" aria-label="PsyMetric Beranda">
+            <PsyMetricLogo variant="light" size={30} />
           </a>
 
-          <nav className="hidden md:flex items-center gap-7 text-xs font-medium text-[#CBD5E1]">
-            <a href="#keunggulan" className="hover:text-white transition-colors">
-              Keunggulan
-            </a>
-            <a href="#cara-pakai" className="hover:text-white transition-colors">
-              Cara Pakai
-            </a>
-            <a href="#modul" className="hover:text-white transition-colors">
-              Modul Analisis
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onTrySampleData}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#CBD5E1] border border-white/15 hover:border-white/40 hover:text-white transition-colors cursor-pointer"
-            >
-              <Database className="w-3.5 h-3.5" strokeWidth={1.5} />
-              Data Sampel
-            </button>
-            <button
-              type="button"
-              onClick={onOpenWorkspace}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#0F766E] text-white border border-[#14B8A6]/40 hover:bg-[#115E59] transition-colors cursor-pointer"
-            >
-              Buka Ruang Kerja
-              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
+          <div className="inline-flex items-center gap-2 font-mono-num text-[11px] tracking-[0.14em] uppercase text-[#52525B]">
+            <span className="w-2 h-2 bg-[#0F766E]" />
+            <span>CLIENT-SIDE ENGINE • READY</span>
           </div>
         </div>
       </header>
 
-      {/* SECTION 1: Hero Split / Terstruktur (Anti-Tumpuk) */}
-      <section className="bg-[#0A0B0D] text-[#F8F9FA] border-b border-[#1E293B]">
-        <div className="max-w-7xl mx-auto px-6 py-14 lg:py-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-            {/* Left Column: Copy & CTAs */}
-            <div className="lg:col-span-6 space-y-6">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 border border-[#14B8A6]/35 bg-[#0F172A]/60 text-[#14B8A6] font-mono-num text-[11px] tracking-[0.08em] uppercase">
-                <Lock className="w-3 h-3" strokeWidth={1.5} />
-                <span>100% Client-Side • Privasi Data Terjamin</span>
-              </div>
-
-              <h1 className="font-serif-display text-4xl sm:text-5xl lg:text-[3.5rem] leading-[1.08] tracking-[-0.01em] text-white">
-                Analisis Psikometri &amp; Statistik Presisi Langsung di Browser
-              </h1>
-
-              <p className="text-sm sm:text-base text-[#CBD5E1] leading-relaxed max-w-xl">
-                Laboratorium komputasi kuantitatif untuk peneliti psikologi, mahasiswa, dan analis data.
-                Evaluasi distribusi, deteksi outlier IQR, uji validitas &amp; Cronbach&apos;s Alpha,
-                korelasi-regresi, hingga susun tabel publikasi APA 7th Edition tanpa mengunggah data ke server.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={onOpenWorkspace}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold bg-[#0F766E] text-white border border-[#14B8A6]/40 hover:bg-[#115E59] transition-colors cursor-pointer"
-                >
-                  Buka Ruang Kerja
-                  <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
-                </button>
-                <button
-                  type="button"
-                  onClick={onTrySampleData}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium bg-[#0A0B0D] text-[#E2E8F0] border border-white/25 hover:border-white hover:text-white transition-colors cursor-pointer"
-                >
-                  <Database className="w-4 h-4" strokeWidth={1.5} />
-                  Coba Data Sampel
-                </button>
-              </div>
-
-              {/* Concise Technical Spec Strip */}
-              <div className="grid grid-cols-3 gap-4 pt-6 border-t border-white/10 max-w-lg">
-                <div>
-                  <p className="font-mono-num text-lg font-semibold text-white">4 Modul</p>
-                  <p className="text-[11px] text-[#94A3B8] mt-0.5">Uji Kuantitatif Inti</p>
-                </div>
-                <div>
-                  <p className="font-mono-num text-lg font-semibold text-[#14B8A6]">APA 7th</p>
-                  <p className="text-[11px] text-[#94A3B8] mt-0.5">Tabel &amp; Narasi Siap Salin</p>
-                </div>
-                <div>
-                  <p className="font-mono-num text-lg font-semibold text-white">0 Byte</p>
-                  <p className="text-[11px] text-[#94A3B8] mt-0.5">Data Dikirim ke Server</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Column: Strictly Contained 3D Cortical Canvas */}
-            <div className="lg:col-span-6">
-              <HeroBrain3D />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 2: Mengapa PsyMetric (3 Kartu Editorial) */}
-      <section
-        id="keunggulan"
-        ref={whyReveal.ref}
-        className="py-20 bg-[#F8F9FA] border-b border-[#E2E8F0]"
-      >
-        <div
-          className={`max-w-7xl mx-auto px-6 transition-all duration-700 ${
-            whyReveal.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
-          }`}
-        >
-          <div className="max-w-2xl mb-12">
-            <p className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#0F766E] mb-2">
-              01 · Keunggulan Inti
-            </p>
-            <h2 className="font-serif-display text-3xl sm:text-4xl text-[#0F172A] leading-tight">
-              Dirancang untuk Ketelitian Metodologis &amp; Keamanan Data Responden
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {[
-              {
-                num: '01',
-                icon: Lock,
-                title: 'Privasi Mutlak (Zero Server Upload)',
-                desc: 'Seluruh kalkulasi statistik berjalan 100% lokal di memori browser Anda. Berkas CSV/XLSX responden tidak pernah meninggalkan perangkat sehingga aman untuk etika penelitian klinis maupun akademik.',
-              },
-              {
-                num: '02',
-                icon: BookOpen,
-                title: 'Standar Akademik & Jurnal (APA 7th Edition)',
-                desc: 'Menghasilkan draf interpretasi ilmiah beserta tabel publikasi tanpa garis vertikal dan format p-value presisi (tanpa angka nol di depan), siap ditempel langsung ke Microsoft Word.',
-              },
-              {
-                num: '03',
-                icon: Sliders,
-                title: 'Uji Psikometri Sekali Klik',
-                desc: 'Hitung Corrected Item-Total Correlation (status Valid/Gugur otomatis terhadap r tabel p < .05), Cronbach’s Alpha (α), dan simulasi Alpha if Item Deleted tanpa merangkai rumus manual.',
-              },
-            ].map((card) => {
-              const Icon = card.icon;
-              return (
-                <article
-                  key={card.num}
-                  className="bg-white border border-[#E2E8F0] p-7 flex flex-col justify-between hover:border-[#0F766E]/60 transition-colors"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-6">
-                      <span className="inline-flex items-center justify-center w-10 h-10 bg-[#F8F9FA] border border-[#E2E8F0] text-[#0F766E]">
-                        <Icon className="w-5 h-5" strokeWidth={1.5} />
-                      </span>
-                      <span className="font-mono-num text-xs text-[#94A3B8]">{card.num}</span>
-                    </div>
-                    <h3 className="font-editorial text-xl font-semibold text-[#0F172A] mb-3">
-                      {card.title}
-                    </h3>
-                    <p className="text-sm text-[#475569] leading-relaxed">{card.desc}</p>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 3: Cara Pakai dalam 3 Langkah (Interactive Step-by-Step Guide) */}
-      <section
-        id="cara-pakai"
-        ref={guideReveal.ref}
-        className="py-20 bg-white border-b border-[#E2E8F0]"
-      >
-        <div
-          className={`max-w-7xl mx-auto px-6 transition-all duration-700 ${
-            guideReveal.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
-          }`}
-        >
-          <div className="flex flex-wrap items-end justify-between gap-6 mb-10">
-            <div className="max-w-2xl">
-              <p className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#0F766E] mb-2">
-                02 · Alur Kerja Penelitian
-              </p>
-              <h2 className="font-serif-display text-3xl sm:text-4xl text-[#0F172A] leading-tight">
-                Dari Data Mentah ke Laporan APA dalam 3 Langkah Terukur
-              </h2>
-            </div>
-
-            {/* Step Progress Indicator */}
-            <div className="w-full sm:w-64">
-              <div className="flex items-center justify-between font-mono-num text-[11px] text-[#475569] mb-1.5">
-                <span>PROGRES PANDUAN</span>
-                <span className="text-[#0F766E] font-semibold">
-                  0{activeStep + 1} / 03
-                </span>
-              </div>
-              <div className="h-1.5 w-full bg-[#E2E8F0] overflow-hidden">
-                <div
-                  className="h-full bg-[#0F766E] transition-all duration-300"
-                  style={{ width: `${((activeStep + 1) / GUIDE_STEPS.length) * 100}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Step Selector Tabs */}
-            <div className="lg:col-span-5 space-y-3">
-              {GUIDE_STEPS.map((step, idx) => {
-                const isActive = idx === activeStep;
-                return (
-                  <button
-                    key={step.number}
-                    type="button"
-                    onClick={() => setActiveStep(idx)}
-                    className={`w-full text-left p-5 border transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#F8F9FA] border-[#0F766E] border-l-4'
-                        : 'bg-white border-[#E2E8F0] hover:border-[#CBD5E1]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span
-                        className={`font-mono-num text-xs font-semibold ${
-                          isActive ? 'text-[#0F766E]' : 'text-[#94A3B8]'
-                        }`}
-                      >
-                        LANGKAH {step.number}
-                      </span>
-                      {idx < activeStep && (
-                        <Check className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                      )}
-                    </div>
-                    <h3 className="text-base font-semibold text-[#0F172A]">{step.title}</h3>
-                    <p className="text-xs text-[#64748B] mt-1">{step.subtitle}</p>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active Step Detail + Schematic Preview */}
-            <div className="lg:col-span-7 bg-[#F8F9FA] border border-[#E2E8F0] p-7 sm:p-8">
-              <div className="flex items-center justify-between pb-4 mb-5 border-b border-[#E2E8F0]">
-                <span className="font-mono-num text-xs font-semibold text-[#0F766E]">
-                  LANGKAH {currentStep.number} — {currentStep.title.toUpperCase()}
-                </span>
-                <Upload className="w-4 h-4 text-[#64748B]" strokeWidth={1.5} />
-              </div>
-
-              <p className="text-sm text-[#334155] leading-relaxed mb-6">
-                {currentStep.description}
-              </p>
-
-              <ul className="space-y-2.5 mb-7">
-                {currentStep.highlights.map((item) => (
-                  <li key={item} className="flex items-start gap-2.5 text-xs text-[#0F172A]">
-                    <span className="mt-0.5 inline-flex items-center justify-center w-4 h-4 bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] shrink-0">
-                      <Check className="w-3 h-3" strokeWidth={2} />
-                    </span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-
-              {/* Crisp Editorial Output Preview Box */}
-              <div className="bg-white border border-[#CBD5E1] p-4">
-                <p className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#64748B] mb-3">
-                  {currentStep.previewLabel}
+      <main className="flex-1">
+        {/* SECTION 1: Asymmetric Swiss Editorial Hero + Live Psychometric Specimen */}
+        <section className="border-b border-[#D4D4D8]">
+          <div className="max-w-7xl mx-auto px-6 py-14 lg:py-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-start">
+              {/* Left Asymmetric Editorial Column */}
+              <div className="lg:col-span-7 lg:pr-8">
+                <p className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#0F766E] mb-5">
+                  INSTRUMEN RISET PSIKOLOGI · KOMPUTASI LOKAL 100%
                 </p>
-                <div className="divide-y divide-[#E2E8F0] font-mono-num text-xs">
-                  {currentStep.previewRows.map((r) => (
-                    <div
-                      key={r.id}
-                      className="py-2 flex items-center justify-between gap-4"
-                    >
-                      <span className="font-semibold text-[#0F172A]">{r.id}</span>
-                      <span className="text-[#475569]">{r.v1}</span>
-                      <span className="text-[#475569]">{r.v2}</span>
-                      <span
-                        className={`px-2 py-0.5 text-[11px] border ${
-                          r.v3 === 'Gugur' || r.v3 === 'Outlier IQR'
-                            ? 'text-[#DC2626] bg-[#FEF2F2] border-[#FECACA]'
-                            : 'text-[#0F766E] bg-[#F0FDFA] border-[#99F6E4]'
+
+                <h1 className="font-display font-bold text-4xl sm:text-5xl lg:text-[3.75rem] leading-[1.03] tracking-[-0.03em] text-[#111214] mb-6">
+                  Komputasi Psikometri &amp; Analisis Statistik Presisi di Browser.
+                </h1>
+
+                <p className="text-base sm:text-lg text-[#3F3F46] leading-relaxed max-w-2xl mb-9">
+                  PsyMetric adalah ruang kerja kuantitatif tanpa server untuk peneliti psikologi, mahasiswa, dan analis data.
+                  Lakukan pemeriksaan distribusi, deteksi outlier IQR, uji validitas butir dan reliabilitas Cronbach&apos;s Alpha,
+                  korelasi-regresi, hingga penyusunan tabel publikasi standar APA 7th Edition secara langsung di perangkat Anda.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={onOpenWorkspace}
+                    className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-[#111214] text-[#F4F4F2] hover:bg-[#0F766E] transition-colors cursor-pointer"
+                  >
+                    Masuk ke Ruang Kerja
+                    <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onTrySampleData}
+                    className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-medium text-[#111214] border border-[#111214] hover:border-[#0F766E] hover:text-[#0F766E] transition-colors cursor-pointer"
+                  >
+                    Muat Data Sampel (N = 60)
+                  </button>
+                </div>
+              </div>
+
+              {/* Right Column: Interactive Live Psychometric Specimen */}
+              <div className="lg:col-span-5 bg-white border border-[#D4D4D8]">
+                {/* Specimen Header */}
+                <div className="px-5 py-3.5 border-b border-[#D4D4D8] flex items-center justify-between bg-[#FAFAFA]">
+                  <div>
+                    <p className="font-mono-num text-[10px] uppercase tracking-[0.15em] text-[#52525B]">
+                      SPESIMEN PSIKOMETRI LANGSUNG · N = 30
+                    </p>
+                    <p className="text-xs font-semibold text-[#111214] mt-0.5">
+                      Simulasi Konsistensi Internal Skala Likert (1–5)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={resetSpecimen}
+                    title="Atur ulang spesimen"
+                    className="inline-flex items-center gap-1 font-mono-num text-[10px] uppercase tracking-wider text-[#52525B] hover:text-[#0F766E] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                    Reset
+                  </button>
+                </div>
+
+                {/* Live Computed Cronbach's Alpha Readout */}
+                {specimenResult && (
+                  <div className="grid grid-cols-2 border-b border-[#D4D4D8]">
+                    <div className="p-4 border-r border-[#D4D4D8]">
+                      <p className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#52525B]">
+                        Cronbach&apos;s Alpha (α)
+                      </p>
+                      <p
+                        className={`font-mono-num text-3xl font-semibold mt-1 ${
+                          specimenResult.cronbachAlpha >= 0.7
+                            ? 'text-[#0F766E]'
+                            : 'text-[#DC2626]'
                         }`}
                       >
-                        {r.v3}
-                      </span>
+                        {specimenResult.cronbachAlpha.toFixed(3)}
+                      </p>
+                      <p className="text-[11px] text-[#52525B] mt-0.5">
+                        {specimenResult.interpretation}
+                      </p>
+                    </div>
+
+                    <div className="p-4">
+                      <p className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#52525B]">
+                        Batas r Tabel (p &lt; .05)
+                      </p>
+                      <p className="font-mono-num text-3xl font-semibold text-[#111214] mt-1">
+                        {specimenResult.rTable.toFixed(3)}
+                      </p>
+                      <p className="font-mono-num text-[11px] text-[#52525B] mt-0.5">
+                        {specimenResult.items.filter((i) => i.isValid).length}/4 Aitem Valid
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Interactive Sliders + Live Item-Total Status */}
+                <div className="p-5 space-y-4">
+                  <p className="text-xs text-[#52525B] leading-relaxed">
+                    Geser tingkat keselarasan tiap butir kuesioner di bawah ini untuk melihat perubahan nilai{' '}
+                    <span className="font-mono-num text-[#111214]">α</span> dan status{' '}
+                    <span className="font-mono-num text-[#0F766E]">Valid</span> /{' '}
+                    <span className="font-mono-num text-[#DC2626]">Gugur</span> secara seketika.
+                  </p>
+
+                  {specimenResult?.items.map((item, idx) => (
+                    <div
+                      key={item.item}
+                      className="pt-3 border-t border-[#E4E4E7] first:border-t-0 first:pt-0"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono-num text-xs font-semibold text-[#111214]">
+                            {item.item}
+                          </span>
+                          <span className="font-mono-num text-xs text-[#52525B]">
+                            r = {formatApaStat(item.correctedItemTotal, 3)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono-num text-[11px] text-[#71717A]">
+                            α del {item.alphaIfDeleted.toFixed(2)}
+                          </span>
+                          <span
+                            className={`font-mono-num text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 border ${
+                              item.isValid
+                                ? 'text-[#0F766E] border-[#0F766E]/40 bg-[#F0FDFA]'
+                                : 'text-[#DC2626] border-[#DC2626]/40 bg-[#FEF2F2]'
+                            }`}
+                          >
+                            {item.isValid ? 'Valid' : 'Gugur'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={weights[idx]}
+                        onChange={(e) => handleSliderChange(idx, Number(e.target.value))}
+                        aria-label={`Keselarasan aitem ${item.item}`}
+                        className="lab-slider"
+                      />
                     </div>
                   ))}
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* SECTION 4: Pratinjau 4 Modul & Bottom CTA */}
-      <section
-        id="modul"
-        ref={modulesReveal.ref}
-        className="py-20 bg-[#F8F9FA]"
-      >
-        <div
-          className={`max-w-7xl mx-auto px-6 transition-all duration-700 ${
-            modulesReveal.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
-          }`}
-        >
-          <div className="max-w-2xl mb-12">
-            <p className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#0F766E] mb-2">
-              03 · Instrumen Laboratorium
-            </p>
-            <h2 className="font-serif-display text-3xl sm:text-4xl text-[#0F172A] leading-tight">
-              Empat Modul Analisis Terintegrasi dalam Satu Ruang Kerja
-            </h2>
+        {/* SECTION 2: Daftar Indeks Metodologi (Swiss Editorial Index List — Zero Cards) */}
+        <section className="border-b border-[#D4D4D8] bg-[#F4F4F2]">
+          <div className="max-w-7xl mx-auto px-6 py-16 lg:py-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-8 border-b border-[#111214]">
+              <div className="lg:col-span-4">
+                <p className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#0F766E]">
+                  INDEKS METODOLOGI · 01—04
+                </p>
+              </div>
+              <div className="lg:col-span-8">
+                <h2 className="font-display font-bold text-3xl sm:text-4xl tracking-[-0.03em] text-[#111214]">
+                  Empat Instrumen Pengujian Kuantitatif dalam Satu Mesin Lokal
+                </h2>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[#D4D4D8]">
+              {METHODOLOGY_INDEX.map((item) => {
+                const isActive = hoveredIndex === item.index;
+                return (
+                  <div
+                    key={item.index}
+                    onMouseEnter={() => setHoveredIndex(item.index)}
+                    onFocus={() => setHoveredIndex(item.index)}
+                    tabIndex={0}
+                    className={`group grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 py-7 transition-colors focus:outline-none ${
+                      isActive ? 'bg-white px-4 -mx-4 border-l-2 border-l-[#0F766E]' : ''
+                    }`}
+                  >
+                    <div className="lg:col-span-1 font-mono-num text-sm font-semibold text-[#0F766E]">
+                      {item.index}
+                    </div>
+
+                    <div className="lg:col-span-4">
+                      <h3 className="font-display font-semibold text-xl tracking-[-0.02em] text-[#111214]">
+                        {item.title}
+                      </h3>
+                      <p className="font-mono-num text-xs text-[#52525B] mt-2">
+                        {item.formula}
+                      </p>
+                    </div>
+
+                    <div className="lg:col-span-7 space-y-2">
+                      <p className="text-sm font-medium text-[#111214] leading-relaxed">
+                        {item.scope}
+                      </p>
+                      <p
+                        className={`text-sm text-[#52525B] leading-relaxed transition-opacity duration-200 ${
+                          isActive ? 'opacity-100' : 'opacity-75'
+                        }`}
+                      >
+                        {item.detail}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
+        </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-14">
-            {MODULES.map((mod) => {
-              const Icon = mod.icon;
-              return (
-                <div
-                  key={mod.code}
-                  className="bg-white border border-[#E2E8F0] p-6 flex items-start gap-4"
-                >
-                  <div className="w-10 h-10 bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] flex items-center justify-center shrink-0">
-                    <Icon className="w-5 h-5" strokeWidth={1.5} />
+        {/* SECTION 3: Panduan Cara Pakai Interaktif (3 Tahap) */}
+        <section className="border-b border-[#D4D4D8] bg-white">
+          <div className="max-w-7xl mx-auto px-6 py-16 lg:py-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-8 border-b border-[#D4D4D8]">
+              <div className="lg:col-span-4">
+                <p className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#0F766E]">
+                  PROSEDUR KERJA · 3 TAHAP
+                </p>
+              </div>
+              <div className="lg:col-span-8">
+                <h2 className="font-display font-bold text-3xl sm:text-4xl tracking-[-0.03em] text-[#111214]">
+                  Alur Analisis dari Data Mentah ke Tabel Publikasi
+                </h2>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12">
+              {/* Left: Numbered Stage Selector */}
+              <div className="lg:col-span-5 lg:border-r border-[#D4D4D8] divide-y divide-[#D4D4D8]">
+                {USAGE_STAGES.map((stage, idx) => {
+                  const selected = idx === activeStage;
+                  return (
+                    <button
+                      key={stage.step}
+                      type="button"
+                      onClick={() => setActiveStage(idx)}
+                      className={`w-full text-left py-6 pr-6 transition-colors cursor-pointer ${
+                        selected
+                          ? 'pl-4 border-l-2 border-l-[#0F766E] bg-[#F4F4F2]/70'
+                          : 'pl-1 hover:bg-[#F4F4F2]/40'
+                      }`}
+                    >
+                      <span
+                        className={`font-mono-num text-xs font-semibold ${
+                          selected ? 'text-[#0F766E]' : 'text-[#71717A]'
+                        }`}
+                      >
+                        TAHAP {stage.step}
+                      </span>
+                      <h3 className="font-display font-semibold text-lg tracking-[-0.02em] text-[#111214] mt-1">
+                        {stage.title}
+                      </h3>
+                      <p className="text-sm text-[#52525B] leading-relaxed mt-2">
+                        {stage.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right: Live Specimen Table Output */}
+              <div className="lg:col-span-7 pt-8 lg:pt-8 lg:pl-10 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between pb-3 mb-5 border-b border-[#D4D4D8]">
+                    <span className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#0F766E]">
+                      {currentStage.specimenTitle}
+                    </span>
+                    <span className="font-mono-num text-[11px] text-[#71717A]">
+                      0{activeStage + 1} / 03
+                    </span>
                   </div>
-                  <div>
-                    <p className="font-mono-num text-[10px] tracking-[0.14em] uppercase text-[#64748B]">
-                      {mod.code}
-                    </p>
-                    <h3 className="text-base font-semibold text-[#0F172A] mt-0.5 mb-2">
-                      {mod.title}
-                    </h3>
-                    <p className="text-xs text-[#475569] leading-relaxed">{mod.summary}</p>
+
+                  <div className="overflow-x-auto">
+                    <table className="apa-table">
+                      <thead>
+                        <tr>
+                          {currentStage.headers.map((h, i) => (
+                            <th key={h} className={i === 0 ? '' : 'num'}>
+                              {h}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E4E4E7]">
+                        {currentStage.rows.map((r, rIdx) => (
+                          <tr key={rIdx}>
+                            {r.map((cell, cIdx) => {
+                              const isAlert = cell === 'Gugur';
+                              const isValid = cell === 'Valid';
+                              return (
+                                <td
+                                  key={cIdx}
+                                  className={`${cIdx === 0 ? 'font-mono-num font-semibold' : 'num'} ${
+                                    isAlert
+                                      ? 'text-[#DC2626] font-semibold'
+                                      : isValid
+                                        ? 'text-[#0F766E] font-semibold'
+                                        : ''
+                                  }`}
+                                >
+                                  {cell}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
+
+                  <p className="text-xs text-[#52525B] italic mt-3 leading-relaxed">
+                    {currentStage.footnote}
+                  </p>
                 </div>
-              );
-            })}
-          </div>
 
-          {/* Editorial Bottom CTA Banner */}
-          <div className="bg-[#0A0B0D] text-white border border-[#1E293B] p-8 sm:p-12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
-            <div className="max-w-2xl">
-              <p className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#14B8A6] mb-2">
-                Siap Memulai Komputasi?
-              </p>
-              <h2 className="font-serif-display text-3xl sm:text-4xl text-white leading-tight mb-3">
-                Buka Laboratorium Statistik PsyMetric Sekarang
-              </h2>
-              <p className="text-sm text-[#CBD5E1] leading-relaxed">
-                Gunakan data penelitian Anda sendiri atau jelajahi seluruh modul menggunakan dataset sampel psikologi 60 responden.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenWorkspace}
-                className="inline-flex items-center gap-2 px-6 py-3.5 text-sm font-semibold bg-[#0F766E] text-white border border-[#14B8A6]/40 hover:bg-[#115E59] transition-colors cursor-pointer"
-              >
-                Masuk ke Ruang Kerja PsyMetric
-                <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
-              </button>
-              <button
-                type="button"
-                onClick={onTrySampleData}
-                className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-medium bg-[#0A0B0D] text-[#E2E8F0] border border-white/25 hover:border-white hover:text-white transition-colors cursor-pointer"
-              >
-                Coba Data Sampel
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Official Ecosystem Footer (ohternyataohternyata) */}
-      <footer className="bg-white border-t border-[#E2E8F0] mt-auto">
-        <div className="max-w-7xl mx-auto px-6 py-10">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-8 border-b border-[#E2E8F0]">
-            <div className="md:col-span-6 space-y-3">
-              <PsyMetricLogo variant="light" size={30} />
-              <p className="text-xs text-[#475569] max-w-md leading-relaxed">
-                Instrumen analisis statistik dan psikometri 100% client-side untuk riset psikologi, evaluasi skala Likert, dan penyusunan laporan standar APA 7th Edition.
-              </p>
-              <p className="font-mono-num text-[11px] text-[#64748B]">
-                Bagian dari ekosistem kreatif &amp; riset{' '}
-                <strong className="text-[#0F172A]">ohternyataohternyata</strong>.
-              </p>
-            </div>
-
-            <div className="md:col-span-3 space-y-2.5">
-              <p className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#64748B]">
-                Navigasi
-              </p>
-              <ul className="space-y-2 text-xs text-[#334155]">
-                <li>
+                {/* Editorial Text CTA Row */}
+                <div className="mt-10 pt-6 border-t border-[#D4D4D8] flex flex-wrap items-center justify-between gap-4">
+                  <p className="text-sm text-[#3F3F46]">
+                    Siap mengolah data penelitian Anda secara lokal di browser?
+                  </p>
                   <button
                     type="button"
                     onClick={onOpenWorkspace}
-                    className="hover:text-[#0F766E] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 font-display font-semibold text-sm text-[#111214] border-b-2 border-[#0F766E] pb-1 hover:text-[#0F766E] transition-colors cursor-pointer"
                   >
-                    Ruang Kerja Analisis
+                    Buka Ruang Kerja PsyMetric
+                    <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
                   </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={onTrySampleData}
-                    className="hover:text-[#0F766E] transition-colors cursor-pointer"
-                  >
-                    Muat Dataset Sampel (N = 60)
-                  </button>
-                </li>
-                <li>
-                  <a href="#cara-pakai" className="hover:text-[#0F766E] transition-colors">
-                    Panduan Penggunaan
-                  </a>
-                </li>
-              </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Clean Swiss Editorial Ecosystem Footer (with bottom clearance for Floating Dock) */}
+      <footer className="bg-[#F4F4F2] pt-12 pb-28">
+        <div className="max-w-7xl mx-auto px-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-8 border-b border-[#D4D4D8]">
+            <div className="md:col-span-6 space-y-3">
+              <PsyMetricLogo variant="light" size={28} />
+              <p className="text-xs text-[#52525B] max-w-md leading-relaxed">
+                Perangkat komputasi psikometri dan statistik 100% client-side untuk riset psikologi, evaluasi validitas skala Likert, dan penyusunan tabel standar APA 7th Edition.
+              </p>
             </div>
 
-            <div className="md:col-span-3 space-y-2.5">
-              <p className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#64748B]">
+            <div className="md:col-span-6 md:text-right space-y-2.5">
+              <p className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#71717A]">
                 Ekosistem ohternyataohternyata
               </p>
-              <ul className="space-y-2 text-xs text-[#334155]">
-                <li>
-                  <a
-                    href="https://ohternyatapedia.my.id"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 hover:text-[#0F766E] transition-colors"
-                  >
-                    ohternyatapedia.my.id
-                    <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="https://klip-synth.vercel.app"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 hover:text-[#0F766E] transition-colors"
-                  >
-                    klip-synth.vercel.app
-                    <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
-                  </a>
-                </li>
-              </ul>
+              <div className="flex flex-wrap md:justify-end gap-5 text-xs font-medium text-[#111214]">
+                <a
+                  href="https://ohternyatapedia.my.id"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 hover:text-[#0F766E] transition-colors"
+                >
+                  ohternyatapedia.my.id
+                  <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </a>
+                <a
+                  href="https://klip-synth.vercel.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 hover:text-[#0F766E] transition-colors"
+                >
+                  klip-synth.vercel.app
+                  <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </a>
+              </div>
             </div>
           </div>
 
-          <div className="pt-6 flex flex-wrap items-center justify-between gap-4 text-[11px] font-mono-num text-[#64748B]">
+          <div className="pt-5 flex flex-wrap items-center justify-between gap-4 font-mono-num text-[11px] text-[#71717A]">
             <span>© {new Date().getFullYear()} PsyMetric · ohternyataohternyata</span>
-            <span>Komputasi Lokal 100% Client-Side · Tanpa Pengunggahan Server</span>
+            <span>ZERO SERVER UPLOAD · 100% CLIENT-SIDE</span>
           </div>
         </div>
       </footer>

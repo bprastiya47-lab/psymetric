@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { LandingPage } from './pages/LandingPage';
 import { WorkspacePage } from './pages/WorkspacePage';
+import { SiteIntro } from './components/SiteIntro';
+import { FloatingDock } from './components/FloatingDock';
 import type { Dataset } from './utils/statistics';
 import { generatePsychologySampleDataset } from './utils/statistics';
 
@@ -16,6 +18,9 @@ function getRouteFromHash(): AppRoute {
 
 export function App() {
   const [route, setRoute] = useState<AppRoute>(() => getRouteFromHash());
+  const [showIntro, setShowIntro] = useState<boolean>(true);
+  const [introKey, setIntroKey] = useState<number>(0);
+
   const [dataset, setDataset] = useState<Dataset | null>(null);
 
   // Analysis selections synchronized across tabs & APA generator
@@ -81,31 +86,48 @@ export function App() {
     );
   };
 
-  if (route === 'workspace') {
-    return (
-      <WorkspacePage
-        dataset={dataset}
-        descColumn={descColumn}
-        psychItems={psychItems}
-        corrX={corrX}
-        corrY={corrY}
-        onDatasetLoaded={handleDatasetLoaded}
-        onClearDataset={handleClearDataset}
-        onSelectDescColumn={setDescColumn}
-        onTogglePsychItem={handleTogglePsychItem}
-        onSelectPsychItems={setPsychItems}
-        onSelectCorrX={setCorrX}
-        onSelectCorrY={setCorrY}
-        onBackToLanding={() => navigateTo('landing')}
-      />
-    );
-  }
+  const handleReplayIntro = () => {
+    setIntroKey((k) => k + 1);
+    setShowIntro(true);
+  };
 
   return (
-    <LandingPage
-      onOpenWorkspace={() => navigateTo('workspace')}
-      onTrySampleData={handleTrySampleData}
-    />
+    <>
+      {showIntro && (
+        <SiteIntro key={introKey} onComplete={() => setShowIntro(false)} />
+      )}
+
+      {route === 'workspace' ? (
+        <WorkspacePage
+          dataset={dataset}
+          descColumn={descColumn}
+          psychItems={psychItems}
+          corrX={corrX}
+          corrY={corrY}
+          onDatasetLoaded={handleDatasetLoaded}
+          onClearDataset={handleClearDataset}
+          onSelectDescColumn={setDescColumn}
+          onTogglePsychItem={handleTogglePsychItem}
+          onSelectPsychItems={setPsychItems}
+          onSelectCorrX={setCorrX}
+          onSelectCorrY={setCorrY}
+          onBackToLanding={() => navigateTo('landing')}
+        />
+      ) : (
+        <LandingPage
+          onOpenWorkspace={() => navigateTo('workspace')}
+          onTrySampleData={handleTrySampleData}
+        />
+      )}
+
+      <FloatingDock
+        currentRoute={route}
+        onNavigateLanding={() => navigateTo('landing')}
+        onNavigateWorkspace={() => navigateTo('workspace')}
+        onLoadSampleData={handleTrySampleData}
+        onReplayIntro={handleReplayIntro}
+      />
+    </>
   );
 }
 

@@ -17,11 +17,11 @@ export function PsyMetricLogo({
   className = '',
 }: PsyMetricLogoProps) {
   const isDark = variant === 'dark';
-  const primaryStroke = isDark ? '#F8F9FA' : '#0F172A';
+  const primaryStroke = isDark ? '#F4F4F2' : '#111214';
   const accentColor = isDark ? '#14B8A6' : '#0F766E';
-  const frameBorder = isDark ? '#1E293B' : '#CBD5E1';
-  const frameBg = isDark ? '#0F1115' : '#FFFFFF';
-  const barMuted = isDark ? '#334155' : '#CBD5E1';
+  const frameBorder = isDark ? '#27272A' : '#D4D4D8';
+  const frameBg = isDark ? '#111214' : '#FFFFFF';
+  const barMuted = isDark ? '#3F3F46' : '#D4D4D8';
 
   return (
     <span className={`inline-flex items-center gap-2.5 select-none ${className}`}>
@@ -34,19 +34,18 @@ export function PsyMetricLogo({
         aria-hidden="true"
         className="shrink-0"
       >
-        {/* Crisp laboratory frame */}
+        {/* Crisp architectural frame */}
         <rect
           x="1"
           y="1"
           width="38"
           height="38"
-          rx="4"
           fill={frameBg}
           stroke={frameBorder}
           strokeWidth="1.5"
         />
 
-        {/* Statistical normal distribution bars (subtle backdrop) */}
+        {/* Statistical normal distribution bars */}
         <rect x="8" y="27" width="3.5" height="5" fill={barMuted} />
         <rect x="13" y="23" width="3.5" height="9" fill={barMuted} />
         <rect x="18.25" y="19" width="3.5" height="13" fill={accentColor} fillOpacity="0.32" />
@@ -88,14 +87,12 @@ export function PsyMetricLogo({
       </svg>
 
       {showWordmark && (
-        <span className="flex flex-col leading-none">
-          <span
-            className={`font-serif-display text-[1.45rem] tracking-[-0.01em] ${
-              isDark ? 'text-white' : 'text-[#0F172A]'
-            }`}
-          >
-            Psy<span style={{ color: accentColor }}>Metric</span>
-          </span>
+        <span
+          className={`font-display font-bold text-lg tracking-[-0.03em] leading-none ${
+            isDark ? 'text-[#F4F4F2]' : 'text-[#111214]'
+          }`}
+        >
+          Psy<span style={{ color: accentColor }}>Metric</span>
         </span>
       )}
     </span>
