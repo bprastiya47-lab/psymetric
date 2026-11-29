@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   CheckSquare,
   TrendingUp,
   FileText,
   ArrowUpRight,
+  ArrowLeft,
 } from 'lucide-react';
 import { PsyMetricLogo } from '../components/PsyMetricLogo';
 import { DataInputPanel } from '../components/DataInputPanel';
@@ -12,6 +13,12 @@ import { DescriptiveTab } from '../components/DescriptiveTab';
 import { PsychometricsTab } from '../components/PsychometricsTab';
 import { CorrelationTab } from '../components/CorrelationTab';
 import { ApaReportTab } from '../components/ApaReportTab';
+import {
+  computeCorrelationRegression,
+  computeDescriptiveStats,
+  computePsychometrics,
+  formatApaStat,
+} from '../utils/statistics';
 import type { Dataset } from '../utils/statistics';
 
 type AnalysisTab = 'descriptive' | 'psychometrics' | 'correlation' | 'apa';
@@ -49,71 +56,187 @@ export function WorkspacePage({
 }: WorkspacePageProps) {
   const [activeTab, setActiveTab] = useState<AnalysisTab>('descriptive');
 
-  const tabs: { id: AnalysisTab; label: string; icon: typeof BarChart3 }[] = [
-    { id: 'descriptive', label: 'Deskriptif & Outlier', icon: BarChart3 },
-    { id: 'psychometrics', label: 'Validitas & Reliabilitas', icon: CheckSquare },
-    { id: 'correlation', label: 'Korelasi & Regresi', icon: TrendingUp },
-    { id: 'apa', label: 'Laporan APA 7th', icon: FileText },
+  // Keyboard shortcuts Alt+1..4 for instant module switching
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || !dataset) return;
+      if (e.key === '1') setActiveTab('descriptive');
+      if (e.key === '2') setActiveTab('psychometrics');
+      if (e.key === '3') setActiveTab('correlation');
+      if (e.key === '4') setActiveTab('apa');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dataset]);
+
+  // Live lightweight summary telemetry badges for the 4 analysis tabs
+  const liveBadges = useMemo(() => {
+    if (!dataset) return null;
+    const desc = descColumn ? computeDescriptiveStats(dataset, descColumn) : null;
+    const psych = psychItems.length >= 2 ? computePsychometrics(dataset, psychItems) : null;
+    const corr =
+      corrX && corrY && corrX !== corrY
+        ? computeCorrelationRegression(dataset, corrX, corrY)
+        : null;
+    return {
+      outliers: desc ? desc.outliers.length : null,
+      alpha: psych ? psych.cronbachAlpha : null,
+      pearsonR: corr ? corr.pearsonR : null,
+    };
+  }, [dataset, descColumn, psychItems, corrX, corrY]);
+
+  const tabs: {
+    id: AnalysisTab;
+    num: string;
+    label: string;
+    icon: typeof BarChart3;
+    badge?: string;
+    badgeTone?: 'teal' | 'alert' | 'neutral';
+  }[] = [
+    {
+      id: 'descriptive',
+      num: '01',
+      label: 'Deskriptif & Outlier',
+      icon: BarChart3,
+      badge:
+        liveBadges?.outliers !== null && liveBadges?.outliers !== undefined
+          ? liveBadges.outliers > 0
+            ? `${liveBadges.outliers} outlier`
+            : '0 outlier'
+          : undefined,
+      badgeTone: liveBadges?.outliers && liveBadges.outliers > 0 ? 'alert' : 'teal',
+    },
+    {
+      id: 'psychometrics',
+      num: '02',
+      label: 'Validitas & Reliabilitas',
+      icon: CheckSquare,
+      badge:
+        liveBadges?.alpha !== null && liveBadges?.alpha !== undefined
+          ? `α ${formatApaStat(liveBadges.alpha, 2)}`
+          : undefined,
+      badgeTone:
+        liveBadges?.alpha !== null && liveBadges?.alpha !== undefined && liveBadges.alpha >= 0.7
+          ? 'teal'
+          : 'alert',
+    },
+    {
+      id: 'correlation',
+      num: '03',
+      label: 'Korelasi & Regresi',
+      icon: TrendingUp,
+      badge:
+        liveBadges?.pearsonR !== null && liveBadges?.pearsonR !== undefined
+          ? `r ${formatApaStat(liveBadges.pearsonR, 2)}`
+          : undefined,
+      badgeTone: 'neutral',
+    },
+    {
+      id: 'apa',
+      num: '04',
+      label: 'Laporan APA 7th',
+      icon: FileText,
+      badge: 'Siap Salin',
+      badgeTone: 'teal',
+    },
   ];
 
   return (
-    <div className="min-h-screen bg-[#F4F4F2] text-[#111214] flex flex-col">
-      {/* Minimal Architectural Header (Consistent with LandingPage) */}
-      <header className="sticky top-0 z-30 bg-[#F4F4F2] border-b border-[#D4D4D8]">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-dvh bg-[#F5F5F3] text-[#111214] flex flex-col">
+      {/* Precision Architectural Header (Center clear for Dynamic Island) */}
+      <header className="bg-white border-b border-[#E2E2DE]">
+        <div className="max-w-7xl mx-auto px-6 pt-20 sm:pt-4 pb-4 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={onBackToLanding}
-            className="focus:outline-none cursor-pointer"
-            aria-label="Kembali ke beranda PsyMetric"
+            className="inline-flex items-center gap-3 focus:outline-none cursor-pointer group"
+            aria-label="Kembali ke beranda 3D PsyMetric"
           >
-            <PsyMetricLogo variant="light" size={30} />
+            <PsyMetricLogo variant="light" size={28} />
           </button>
 
-          <div className="inline-flex items-center gap-2 font-mono-num text-[11px] tracking-[0.14em] uppercase text-[#52525B]">
-            <span className="w-2 h-2 bg-[#0F766E]" />
-            <span>CLIENT-SIDE ENGINE • READY</span>
+          <div className="flex items-center gap-3">
+            <div className="hidden md:inline-flex items-center gap-2 font-mono-num text-[11px] tracking-[0.14em] uppercase text-[#52525B]">
+              <span className="w-2 h-2 rounded-full bg-[#0F766E]" />
+              <span>CLIENT-SIDE ENGINE • READY</span>
+            </div>
+            <button
+              type="button"
+              onClick={onBackToLanding}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-[#52525B] border border-[#E2E2DE] hover:border-[#111214] hover:text-[#111214] transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+              Beranda
+            </button>
           </div>
         </div>
       </header>
 
       {/* Main Statistical Laboratory Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8 space-y-8">
-        {/* Panel 01: Data Input */}
+        {/* Panel 01: Data Input & Inspector */}
         <DataInputPanel
           dataset={dataset}
           onDatasetLoaded={onDatasetLoaded}
           onClearDataset={onClearDataset}
         />
 
-        {/* Panel 02: Four Analysis Modules */}
+        {/* Panel 02: Four Precision Analysis Modules */}
         {dataset && (
-          <section className="space-y-6">
-            <div className="border-b border-[#D4D4D8] flex flex-wrap gap-1" role="tablist">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
-                      isActive
-                        ? 'border-[#0F766E] text-[#0F766E] bg-white'
-                        : 'border-transparent text-[#52525B] hover:text-[#111214] hover:border-[#A1A1AA]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" strokeWidth={1.5} />
-                    {tab.label}
-                  </button>
-                );
-              })}
+          <section className="space-y-6" aria-label="Modul Analisis Statistik">
+            {/* Sticky Segmented Laboratory Module Bar */}
+            <div className="sticky top-[68px] sm:top-[72px] z-20 bg-[#F5F5F3]/95 backdrop-blur-md py-2 -mx-2 px-2">
+              <div
+                className="flex items-center gap-1.5 overflow-x-auto p-1.5 bg-white border border-[#E2E2DE] shadow-[0_4px_16px_rgba(17,18,20,0.04)]"
+                role="tablist"
+                aria-label="Pilih modul analisis"
+              >
+                {tabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer min-h-[42px] ${
+                        isActive
+                          ? 'bg-[#111214] text-[#F5F5F3]'
+                          : 'text-[#52525B] hover:text-[#111214] hover:bg-[#F5F5F3]'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive ? 'text-[#14B8A6]' : 'text-[#71717A]'
+                        }`}
+                        strokeWidth={1.75}
+                      />
+                      <span>{tab.label}</span>
+                      {tab.badge && (
+                        <span
+                          className={`ml-1 font-mono-num text-[10px] px-1.5 py-0.5 rounded-full ${
+                            isActive
+                              ? 'bg-white/15 text-[#5EEAD4]'
+                              : tab.badgeTone === 'alert'
+                                ? 'bg-[#FEF2F2] text-[#DC2626]'
+                                : tab.badgeTone === 'teal'
+                                  ? 'bg-[#F0FDFA] text-[#0F766E]'
+                                  : 'bg-[#F5F5F3] text-[#52525B]'
+                          }`}
+                        >
+                          {tab.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div>
+            {/* Active Module Viewport */}
+            <div role="tabpanel">
               {activeTab === 'descriptive' && (
                 <DescriptiveTab
                   dataset={dataset}
@@ -155,8 +278,8 @@ export function WorkspacePage({
         )}
       </main>
 
-      {/* Compact Ecosystem Footer with Floating Dock bottom clearance */}
-      <footer className="border-t border-[#D4D4D8] bg-[#F4F4F2] mt-12 pt-6 pb-28">
+      {/* Compact Swiss Editorial Footer */}
+      <footer className="border-t border-[#E2E2DE] bg-white mt-12 py-8">
         <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#52525B]">
           <div className="flex items-center gap-3">
             <PsyMetricLogo variant="light" size={24} />

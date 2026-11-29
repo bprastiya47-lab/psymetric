@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { LandingPage } from './pages/LandingPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { SiteIntro } from './components/SiteIntro';
-import { FloatingDock } from './components/FloatingDock';
+import {
+  DynamicIslandDock,
+  LANDING_SECTIONS,
+} from './components/DynamicIslandDock';
+import type { IslandSectionInfo } from './components/DynamicIslandDock';
 import type { Dataset } from './utils/statistics';
 import { generatePsychologySampleDataset } from './utils/statistics';
 
@@ -28,6 +32,10 @@ export function App() {
   const [psychItems, setPsychItems] = useState<string[]>([]);
   const [corrX, setCorrX] = useState<string>('');
   const [corrY, setCorrY] = useState<string>('');
+
+  // Dynamic Island live scroll telemetry
+  const [activeSection, setActiveSection] = useState<IslandSectionInfo>(LANDING_SECTIONS[0]);
+  const [scrollProgress, setScrollProgress] = useState<number>(0);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -91,6 +99,14 @@ export function App() {
     setShowIntro(true);
   };
 
+  const handleScrollStateChange = useCallback(
+    (section: IslandSectionInfo, progress: number) => {
+      setActiveSection(section);
+      setScrollProgress(progress);
+    },
+    []
+  );
+
   return (
     <>
       {showIntro && (
@@ -117,11 +133,23 @@ export function App() {
         <LandingPage
           onOpenWorkspace={() => navigateTo('workspace')}
           onTrySampleData={handleTrySampleData}
+          onScrollStateChange={handleScrollStateChange}
         />
       )}
 
-      <FloatingDock
+      <DynamicIslandDock
         currentRoute={route}
+        activeSection={activeSection}
+        scrollProgress={scrollProgress}
+        datasetSummary={
+          dataset
+            ? {
+                name: dataset.name,
+                rows: dataset.rows.length,
+                numericCols: dataset.numericColumns.length,
+              }
+            : null
+        }
         onNavigateLanding={() => navigateTo('landing')}
         onNavigateWorkspace={() => navigateTo('workspace')}
         onLoadSampleData={handleTrySampleData}
